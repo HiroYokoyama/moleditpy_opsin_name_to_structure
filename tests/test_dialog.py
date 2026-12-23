@@ -78,6 +78,16 @@ def test_results_fill_the_table(dialog, monkeypatch):
     assert dialog.status.text() == "1 of 2 name(s) converted."
 
 
+def test_a_doubted_structure_is_not_shown_as_plain_ok(dialog, monkeypatch):
+    guess = BENZENE._replace(warning="APPEARS_AMBIGUOUS: Connection of a to b")
+    convert_returns(monkeypatch, [BENZENE, guess])
+    dialog.input.setPlainText("benzene\nguess")
+    run_sync(dialog)
+    assert dialog.table.item(0, 5).text() == "OK"
+    assert dialog.table.item(1, 5).text().startswith("OK, but ambiguous")
+    assert "1 with a warning" in dialog.status.text()
+
+
 def test_failures_stay_visible(dialog, monkeypatch):
     convert_returns(monkeypatch, [BAD])
     dialog.input.setPlainText("nonsense")

@@ -14,6 +14,7 @@ did not parse, so a whole batch goes through a single JVM start.
 import functools
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -42,6 +43,15 @@ PY2OPSIN_MISSING = (
     "Install it with:  pip install py2opsin\n"
     "(The Plugin Installer can also install plugin dependencies for you.)"
 )
+
+
+#: What OPSIN 2.9.0 and later prints on stderr before a structure it doubts.
+_WARNINGS = {
+    "APPEARS_AMBIGUOUS": "ambiguous",
+    "STEREOCHEMISTRY_IGNORED": "stereo ignored",
+}
+#: Used when a warning cannot be given to one name of the batch.
+UNPLACED_WARNING = "OPSIN doubted at least one name of this batch; convert it alone"
 
 
 class Options(NamedTuple):
@@ -74,10 +84,23 @@ class Conversion(NamedTuple):
     inchi: str = ""
     inchikey: str = ""
     error: str = ""
+    warning: str = ""
 
     @property
     def ok(self) -> bool:
         return bool(self.smiles) and not self.error
+
+    @property
+    def status(self) -> str:
+        """What the status column and the CSV file say about this name."""
+        if not self.ok:
+            return self.error or "Failed"
+        found = [text for key, text in _WARNINGS.items() if key in self.warning]
+        if not self.warning:
+            return "OK"
+        # OPSIN quotes its own XML for a stereo descriptor it could not place.
+        detail = re.sub(r"<[^>]*>|(?:%s): " % "|".join(_WARNINGS), "", self.warning)
+        return f"OK, but {' and '.join(found) or 'with a warning'}: {detail}"
 
 
 class OpsinUnavailable(RuntimeError):
@@ -153,9 +176,14 @@ def _discard(path: str) -> None:
 
 
 def _run_jar(
-    names: Sequence[str], options: Options, timeout: int
+    names: Sequence[str],
+    options: Options,
+    timeout: int,
+    merge_messages: bool = False,
 ) -> Optional[Tuple[List[str], str]]:
     """Drive the jar directly. Returns (lines, stderr), or None if we can't.
+
+    With *merge_messages* the lines hold each message in front of its result.
 
     Raises OpsinUnavailable if the JVM itself failed: without that check a
     broken jar or an out-of-memory kill returns no output at all, and every
@@ -172,7 +200,8 @@ def _run_jar(
             handle.write("\n".join(names) + "\n")
         result = subprocess.run(
             [java, "-jar", jar, "-osmi", *options.flags(), scratch],
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT if merge_messages else subprocess.PIPE,
             text=True,
             timeout=timeout,
             startupinfo=_no_window(),
@@ -248,12 +277,55 @@ def parse_errors(stderr: str, failed: Sequence[str]) -> Dict[str, str]:
     return reasons
 
 
-def _describe(name: str, smiles: str, reason: str = "") -> Conversion:
+def split_warnings(stderr: str) -> Tuple[List[str], str]:
+    """(warnings about converted names, the rest of *stderr*)."""
+    warnings, rest = [], []
+    for line in (stderr or "").splitlines():
+        (warnings if line.startswith(tuple(_WARNINGS)) else rest).append(line)
+    return warnings, "\n".join(rest)
+
+
+def place_warnings(
+    warnings: Sequence[str],
+    converted: Sequence[Tuple[str, str]],
+    options: Options,
+    timeout: int,
+) -> Dict[str, str]:
+    """{name: warning} for the converted (name, SMILES) pairs.
+
+    A warning does not contain the name. When every converted name has one the
+    order settles it; otherwise the converted names run again with the messages
+    merged into the output, where each stands in front of its structure.
+    """
+    names = [name for name, _smiles in converted]
+    if not warnings:
+        return {}
+    if len(warnings) == len(names):
+        return dict(zip(names, warnings))
+    outcome = _run_jar(names, options, timeout, merge_messages=True)
+    placed: Dict[str, str] = {}
+    results: List[str] = []
+    for line in outcome[0] if outcome else ():
+        if line.startswith(tuple(_WARNINGS)):
+            if len(results) < len(names):
+                placed[names[len(results)]] = line.strip()
+        else:
+            results.append(line.strip())
+    if results != [smiles for _name, smiles in converted] or (
+        len(placed) != len(warnings)
+    ):
+        return dict.fromkeys(names, UNPLACED_WARNING)
+    return placed
+
+
+def _describe(
+    name: str, smiles: str, reason: str = "", warning: str = ""
+) -> Conversion:
     """Attach formula and InChI, derived locally so the JVM runs only once."""
     if not smiles:
         return Conversion(name=name, error=reason or GENERIC_FAILURE)
     if Chem is None:
-        return Conversion(name=name, smiles=smiles)
+        return Conversion(name=name, smiles=smiles, warning=warning)
 
     mol = Chem.MolFromSmiles(smiles)
     if mol is None:
@@ -273,6 +345,7 @@ def _describe(name: str, smiles: str, reason: str = "") -> Conversion:
         formula=CalcMolFormula(mol) if CalcMolFormula else "",
         inchi=inchi,
         inchikey=inchikey or "",
+        warning=warning,
     )
 
 
@@ -295,19 +368,23 @@ def convert(
         outcome = _run_jar(names, options, timeout)
         if outcome is None:
             outcome = _run_py2opsin(names, options)
+        lines, stderr = outcome
+
+        # zip() would silently drop names if a runner ever returned a short list,
+        # so pad here, where names and lines are actually paired.
+        lines = list(lines) + [""] * max(0, len(names) - len(lines))
+        smiles = [line.strip() for line in lines]
+
+        warnings, stderr = split_warnings(stderr)
+        converted = [(n, s) for n, s in zip(names, smiles) if s]
+        doubts = place_warnings(warnings, converted, options, timeout)
     except subprocess.TimeoutExpired as exc:
         raise OpsinUnavailable(
             f"OPSIN did not finish within {timeout} seconds."
         ) from exc
-    lines, stderr = outcome
-
-    # zip() would silently drop names if a runner ever returned a short list,
-    # so pad here, where names and lines are actually paired.
-    lines = list(lines) + [""] * max(0, len(names) - len(lines))
-    smiles = [line.strip() for line in lines]
 
     reasons = parse_errors(stderr, [n for n, s in zip(names, smiles) if not s])
     return [
-        _describe(name, found, reasons.get(name, ""))
+        _describe(name, found, reasons.get(name, ""), doubts.get(name, ""))
         for name, found in zip(names, smiles)
     ]

@@ -86,3 +86,57 @@ def test_a_successful_name_never_picks_up_a_reason(monkeypatch):
     monkeypatch.setattr(engine, "_run_jar", lambda n, o, t: (["CCO"], NO_ACID))
     (result,) = engine.convert(["ethanol"])
     assert result.ok and result.error == ""
+
+
+AMBIGUOUS = "APPEARS_AMBIGUOUS: Connection of chloro to but"
+NO_STEREO = (
+    'STEREOCHEMISTRY_IGNORED: Could not find atom that: <stereoChemistry locant="5">'
+    "5R</stereoChemistry> appeared to be referring to"
+)
+
+
+def _runner(monkeypatch, separate, merged):
+    """Replace OPSIN by fixed output; returns the names of the merged run."""
+    asked = []
+
+    def run(names, options, timeout, merge_messages=False):
+        if merge_messages:
+            asked.append(list(names))
+        return merged if merge_messages else separate
+
+    monkeypatch.setattr(engine, "availability", lambda: (True, ""))
+    monkeypatch.setattr(engine, "_run_jar", run)
+    return asked
+
+
+def test_a_single_ambiguous_name_is_not_plain_ok(monkeypatch):
+    asked = _runner(monkeypatch, (["ClCCCC"], AMBIGUOUS), None)
+    (result,) = engine.convert(["chlorobutane"])
+    assert result.ok and not asked
+    assert result.status == "OK, but ambiguous: Connection of chloro to but"
+
+
+def test_warnings_of_a_batch_are_placed_by_the_merged_run(monkeypatch):
+    stderr = "\n".join([AMBIGUOUS, NO_ACID, NO_STEREO])
+    merged = ["CC", AMBIGUOUS, "ClCCCC", NO_STEREO, "CCCCO"]
+    asked = _runner(monkeypatch, (["CC", "ClCCCC", "", "CCCCO"], stderr), (merged, ""))
+    results = engine.convert(["ethane", "chlorobutane", "acetic", "(5R)-butanol"])
+    assert asked == [["ethane", "chlorobutane", "(5R)-butanol"]]
+    assert results[0].status == "OK"
+    assert results[1].status.startswith("OK, but ambiguous")
+    assert results[2].status == NO_ACID  # the warnings do not hide the reason
+    assert results[3].status == (
+        "OK, but stereo ignored: Could not find atom that: 5R appeared to be referring to"
+    )
+
+
+def test_a_warning_that_cannot_be_placed_is_shown_for_the_whole_batch(monkeypatch):
+    merged = ([AMBIGUOUS, "something else", "CC", "ClCCCC"], "")
+    _runner(monkeypatch, (["CC", "ClCCCC"], AMBIGUOUS), merged)
+    for result in engine.convert(["ethane", "chlorobutane"]):
+        assert result.status.startswith("OK, but with a warning")
+
+
+def test_both_warnings_of_one_name_are_named():
+    result = engine.Conversion("x", "CC", warning=f"{AMBIGUOUS}; {NO_STEREO}")
+    assert result.status.startswith("OK, but ambiguous and stereo ignored: Connection")

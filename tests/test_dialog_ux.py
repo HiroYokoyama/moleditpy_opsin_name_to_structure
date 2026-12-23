@@ -140,7 +140,8 @@ def test_copying_with_nothing_selected_asks_for_a_row(dialog):
 
 
 def test_export_writes_every_row_including_failures(dialog, monkeypatch, tmp_path):
-    filled(dialog, monkeypatch, [BENZENE, BAD])
+    guess = BENZENE._replace(warning="APPEARS_AMBIGUOUS: Connection of a to b")
+    filled(dialog, monkeypatch, [BENZENE, BAD, guess])
     target = tmp_path / "out.csv"
     monkeypatch.setattr(
         "opsin_name_to_structure.main_dialog.QFileDialog.getSaveFileName",
@@ -154,7 +155,8 @@ def test_export_writes_every_row_including_failures(dialog, monkeypatch, tmp_pat
     assert rows[0] == ["Name", "Formula", "SMILES", "InChIKey", "InChI", "Status"]
     assert rows[1][0] == "benzene" and rows[1][5] == "OK"
     assert rows[2][0] == "nonsense" and "unparsable" in rows[2][5]
-    assert "Exported 2 row(s)" in dialog.status.text()
+    assert rows[3][5] == "OK, but ambiguous: Connection of a to b"
+    assert "Exported 3 row(s)" in dialog.status.text()
 
 
 def test_export_with_no_results_says_so(dialog):

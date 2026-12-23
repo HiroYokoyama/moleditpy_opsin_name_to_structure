@@ -248,7 +248,11 @@ class OpsinDialog(QDialog):
         self.results = results
         self.populate_table()
         good = sum(1 for r in results if r.ok)
-        self.status.setText(f"{good} of {len(results)} name(s) converted.")
+        doubted = sum(1 for r in results if r.ok and r.warning)
+        text = f"{good} of {len(results)} name(s) converted."
+        if doubted:
+            text += f" {doubted} with a warning: check the Status column."
+        self.status.setText(text)
         self._set_busy(False)
 
     def _conversion_failed(self, message: str) -> None:
@@ -272,13 +276,12 @@ class OpsinDialog(QDialog):
             for index, result in enumerate(self.results):
                 row = self.table.rowCount()
                 self.table.insertRow(row)
-                status = "OK" if result.ok else (result.error or "Failed")
                 cells = (
                     result.name,
                     result.formula,
                     result.smiles,
                     result.inchikey,
-                    status,
+                    result.status,
                 )
 
                 order = QTableWidgetItem()
@@ -391,7 +394,7 @@ class OpsinDialog(QDialog):
                             result.smiles,
                             result.inchikey,
                             result.inchi,
-                            "OK" if result.ok else (result.error or "Failed"),
+                            result.status,
                         ]
                     )
         except OSError as exc:
