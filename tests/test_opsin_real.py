@@ -86,3 +86,19 @@ def test_a_partial_batch_keeps_exit_code_zero():
     # failed run, so convert() must not raise for it.
     results = engine.convert(["benzene", "not-a-real-name-xyz"])
     assert results[0].ok and not results[1].ok
+
+
+def test_real_opsin_doubts_are_given_to_the_right_name():
+    results = engine.convert(
+        ["benzene", "chlorobutane", "not-a-name", "(5R)-butanol", "propanol"],
+        engine.Options(allow_bad_stereo=True),
+    )
+    assert [r.status.split(":")[0] for r in results if r.ok] == [
+        "OK",
+        "OK, but ambiguous",
+        "OK, but stereo ignored",
+        "OK",
+    ]
+    assert "Connection of chloro to but" in results[1].status
+    assert "5R" in results[3].status and "<" not in results[3].status
+    assert "unparsable" in results[2].status
