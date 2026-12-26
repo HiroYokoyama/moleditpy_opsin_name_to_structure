@@ -2,7 +2,7 @@
 
 [![Tests](https://github.com/HiroYokoyama/moleditpy_opsin_name_to_structure/actions/workflows/tests.yml/badge.svg)](https://github.com/HiroYokoyama/moleditpy_opsin_name_to_structure/actions/workflows/tests.yml)
 [![Downloads](https://img.shields.io/github/downloads/HiroYokoyama/moleditpy_opsin_name_to_structure/total)](https://github.com/HiroYokoyama/moleditpy_opsin_name_to_structure/releases)
-![license](https://img.shields.io/badge/license-GPL--3.0-blue)
+![license](https://img.shields.io/badge/license-LGPL--3.0--or--later-blue)
 
 Type a systematic IUPAC name, get the structure in the 2D editor of
 [MoleditPy](https://github.com/HiroYokoyama/python_molecular_editor).
@@ -40,11 +40,11 @@ the rest of the session.
 2. Install the plugin from the
    [latest release](https://github.com/HiroYokoyama/moleditpy_opsin_name_to_structure/releases)
    or with the **Plugin Installer** plugin, which will also install `py2opsin`.
-3. Restart MoleditPy, or use **Plugins → Reload All Plugins**.
+3. Restart MoleditPy, or use **Plugin → Plugin Manager... → Reload Plugins**.
 
 ## Use
 
-**Plugins → OPSIN Name to Structure...**
+**Plugin → OPSIN Name to Structure...**
 
 - One name per line; blank lines and duplicates are ignored.
 - **Convert** (or **Ctrl+Enter**) parses the whole batch with a single JVM start.
